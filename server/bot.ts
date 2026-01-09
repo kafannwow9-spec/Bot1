@@ -196,28 +196,26 @@ export async function startBot() {
       if (message.author.bot || !message.guildId) return;
 
       const settings = await storage.getBotSettings(message.guildId);
-      const prefix = settings?.prefix || "!";
+      const args = message.content.trim().split(/ +/);
+      const commandOrAlias = args.shift()?.toLowerCase();
+      if (!commandOrAlias) return;
+
+      const aliases = await storage.getCommandAliases(message.guildId);
+      const aliasEntry = aliases.find(a => a.alias === commandOrAlias);
       
-      // Handle Aliases and Text Commands
-      if (message.content.startsWith(prefix)) {
-        const args = message.content.slice(prefix.length).trim().split(/ +/);
-        const commandOrAlias = args.shift()?.toLowerCase();
-        if (!commandOrAlias) return;
+      // If it's a known command or a registered alias, process it
+      const isKnownCommand = ["ban", "kick", "timeout", "warn", "nick"].includes(commandOrAlias);
+      const commandName = aliasEntry ? aliasEntry.command : (isKnownCommand ? commandOrAlias : null);
 
-        const aliases = await storage.getCommandAliases(message.guildId);
-        const aliasEntry = aliases.find(a => a.alias === commandOrAlias);
-        const commandName = aliasEntry ? aliasEntry.command : commandOrAlias;
-
+      if (commandName) {
         // Check permissions
-        if (["ban", "kick", "timeout", "warn", "nick"].includes(commandName)) {
-           if (!message.member?.permissions.has(PermissionFlagsBits.ModerateMembers)) {
-             return message.reply("No permission.");
-           }
+        if (!message.member?.permissions.has(PermissionFlagsBits.ModerateMembers)) {
+          return; // Silently ignore if no perms to avoid spam
         }
 
         const targetUser = message.mentions.users.first();
-        if (!targetUser && ["ban", "kick", "timeout", "warn", "nick"].includes(commandName)) {
-           return message.reply("Please mention a user.");
+        if (!targetUser) {
+          return; // Silently ignore if no user mentioned
         }
 
         let response = "";
@@ -228,8 +226,9 @@ export async function startBot() {
         } else if (commandName === "kick") {
           response = await handleKick(message.guild, targetUser, message.author, reason);
         } else if (commandName === "timeout") {
-          const duration = args[1] || "1h";
-          response = await handleTimeout(message.guild, targetUser, message.author, duration, reason);
+          const duration = args[0]?.match(/^\d+[dhms]$/) ? args[0] : "1h";
+          const finalReason = args[0]?.match(/^\d+[dhms]$/) ? args.slice(1).join(" ") : args.join(" ");
+          response = await handleTimeout(message.guild, targetUser, message.author, duration, finalReason || "No reason");
         } else if (commandName === "warn") {
           response = await handleWarn(message.guild, targetUser, message.author, reason);
         } else if (commandName === "nick") {
