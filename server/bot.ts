@@ -102,7 +102,7 @@ async function handleBan(guild: any, targetUser: any, moderator: any, reason: st
       moderator: moderator.tag,
       reason,
     });
-    return `**لقد تم حظر ${targetUser.username} من السيرفر ، ${BAN_EMOJI}**`;
+    return `**لقد تم حظر ${targetUser.username} من السيرفر ، ✈️✅**`;
   } catch (e) {
     return "**حدث خطأ أثناء محاولة الحظر. 🙄**";
   }
