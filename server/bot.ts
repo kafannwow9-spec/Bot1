@@ -246,13 +246,17 @@ export async function startBot() {
       if (settings.antiLink && (message.content.includes("http://") || message.content.includes("https://"))) {
         if (!message.member?.permissions.has(PermissionFlagsBits.Administrator)) {
           await message.delete();
-          await message.channel.send(`${message.author}, links not allowed!`);
+          if (message.channel.isTextBased() && 'send' in message.channel) {
+            await message.channel.send(`${message.author}, links not allowed!`);
+          }
         }
       }
       if (settings.antiSwear && badWords.some(word => message.content.toLowerCase().includes(word))) {
         if (!message.member?.permissions.has(PermissionFlagsBits.Administrator)) {
           await message.delete();
-          await message.channel.send(`${message.author}, watch your language!`);
+          if (message.channel.isTextBased() && 'send' in message.channel) {
+            await message.channel.send(`${message.author}, watch your language!`);
+          }
         }
       }
     });

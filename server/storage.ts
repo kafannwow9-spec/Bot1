@@ -2,12 +2,15 @@ import { db } from "./db";
 import {
   botSettings,
   moderationLogs,
+  commandAliases,
   type BotSettings,
   type InsertBotSettings,
   type InsertModerationLog,
   type ModerationLog,
+  type CommandAlias,
+  type InsertCommandAlias,
 } from "@shared/schema";
-import { eq, desc } from "drizzle-orm";
+import { eq, desc, sql } from "drizzle-orm";
 
 export interface IStorage {
   // Settings
