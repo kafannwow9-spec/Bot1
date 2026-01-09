@@ -17,63 +17,86 @@ const UNTIMEOUT_EMOJI = "<:Talk:1459320327837581383>";
 const BAN_EMOJI = "<:kick:1459321440720650312>";
 
 const moderationCommands = [
-  { name: "ban", description: "Ban a user" },
-  { name: "kick", description: "Kick a user" },
-  { name: "timeout", description: "Timeout a user" },
-  { name: "untimeout", description: "Remove timeout from a user" },
-  { name: "warn", description: "Warn a user" },
-  { name: "nick", description: "Change a user's nickname" },
+  { name: "ban", description: "حظر عضو من السيرفر" },
+  { name: "kick", description: "طرد عضو من السيرفر" },
+  { name: "timeout", description: "إسكات عضو لفترة محددة" },
+  { name: "untimeout", description: "فك الإسكات عن عضو" },
+  { name: "unban", description: "فك الحظر عن عضو" },
+  { name: "warn", description: "تحذير عضو" },
+  { name: "nick", description: "تغيير لقب عضو" },
 ];
 
 const commands = [
   new SlashCommandBuilder()
     .setName("ban")
-    .setDescription("Ban a user")
-    .addUserOption(option => option.setName("user").setDescription("The user to ban").setRequired(true))
-    .addStringOption(option => option.setName("reason").setDescription("Reason for ban"))
+    .setDescription("حظر عضو من السيرفر")
+    .addUserOption(option => option.setName("user").setDescription("الشخص المراد حظره").setRequired(true))
+    .addStringOption(option => option.setName("reason").setDescription("سبب الحظر"))
+    .setDefaultMemberPermissions(PermissionFlagsBits.BanMembers),
+  new SlashCommandBuilder()
+    .setName("unban")
+    .setDescription("فك الحظر عن عضو")
+    .addStringOption(option => option.setName("user_id").setDescription("ID الشخص المراد فك الحظر عنه").setRequired(true))
     .setDefaultMemberPermissions(PermissionFlagsBits.BanMembers),
   new SlashCommandBuilder()
     .setName("kick")
-    .setDescription("Kick a user")
-    .addUserOption(option => option.setName("user").setDescription("The user to kick").setRequired(true))
-    .addStringOption(option => option.setName("reason").setDescription("Reason for kick"))
+    .setDescription("طرد عضو من السيرفر")
+    .addUserOption(option => option.setName("user").setDescription("الشخص المراد طرده").setRequired(true))
+    .addStringOption(option => option.setName("reason").setDescription("سبب الطرد"))
     .setDefaultMemberPermissions(PermissionFlagsBits.KickMembers),
   new SlashCommandBuilder()
     .setName("timeout")
-    .setDescription("Timeout a user")
-    .addUserOption(option => option.setName("user").setDescription("The user to timeout").setRequired(true))
-    .addStringOption(option => option.setName("duration").setDescription("Duration (e.g. 1d, 1h, 30m)").setRequired(true))
-    .addStringOption(option => option.setName("reason").setDescription("Reason for timeout"))
+    .setDescription("إسكات عضو لفترة محددة")
+    .addUserOption(option => option.setName("user").setDescription("الشخص المراد إسكاته").setRequired(true))
+    .addStringOption(option => option.setName("duration").setDescription("المدة (مثلاً 1d, 1h, 30m)").setRequired(true))
+    .addStringOption(option => option.setName("reason").setDescription("سبب الإسكات"))
     .setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers),
   new SlashCommandBuilder()
     .setName("untimeout")
-    .setDescription("Remove timeout from a user")
-    .addUserOption(option => option.setName("user").setDescription("The user").setRequired(true))
+    .setDescription("فك الإسكات عن عضو")
+    .addUserOption(option => option.setName("user").setDescription("الشخص المراد فك الإسكات عنه").setRequired(true))
     .setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers),
   new SlashCommandBuilder()
     .setName("warn")
-    .setDescription("Warn a user")
-    .addUserOption(option => option.setName("user").setDescription("The user to warn").setRequired(true))
-    .addStringOption(option => option.setName("reason").setDescription("Reason for warning"))
+    .setDescription("تحذير عضو")
+    .addUserOption(option => option.setName("user").setDescription("الشخص المراد تحذيره").setRequired(true))
+    .addStringOption(option => option.setName("reason").setDescription("سبب التحذير"))
     .setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers),
   new SlashCommandBuilder()
     .setName("nick")
-    .setDescription("Change a user's nickname")
-    .addUserOption(option => option.setName("user").setDescription("The user").setRequired(true))
-    .addStringOption(option => option.setName("nickname").setDescription("The new nickname").setRequired(true))
+    .setDescription("تغيير لقب عضو")
+    .addUserOption(option => option.setName("user").setDescription("العضو").setRequired(true))
+    .addStringOption(option => option.setName("nickname").setDescription("اللقب الجديد").setRequired(true))
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageNicknames),
   new SlashCommandBuilder()
     .setName("alias")
-    .setDescription("Add a shortcut for a command")
+    .setDescription("إضافة اختصار لأمر")
     .addStringOption(option => 
       option.setName("command")
-        .setDescription("The command to alias")
+        .setDescription("الأمر المراد صنع اختصار له")
         .setRequired(true)
         .addChoices(...moderationCommands.map(c => ({ name: c.name, value: c.name })))
     )
-    .addStringOption(option => option.setName("shortcut").setDescription("The shortcut (e.g. tm)").setRequired(true))
+    .addStringOption(option => option.setName("shortcut").setDescription("الاختصار (مثلاً tm)").setRequired(true))
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild),
 ];
+
+async function handleUnban(guild: any, userId: string, moderator: any) {
+  try {
+    await guild.members.unban(userId);
+    await storage.createModerationLog({
+      guildId: guild.id,
+      action: "Unban",
+      targetUser: userId,
+      targetUserId: userId,
+      moderator: moderator.tag,
+      reason: "فك حظر",
+    });
+    return `**لقد تم فك الحظر عن ، <@${userId}> ✅**`;
+  } catch (e) {
+    return "**لايمكنني فك الحظر عن هذا الشخص، تأكد من الـ ID 🙄**";
+  }
+}
 
 function parseDuration(durationStr: string): number {
   const match = durationStr.match(/^(\d+)([dhms])$/);
@@ -253,6 +276,8 @@ export async function startBot() {
         let response: any = "";
         if (commandName === "ban") {
           response = await handleBan(guild, interaction.options.getUser("user"), user, interaction.options.getString("reason") || "No reason");
+        } else if (commandName === "unban") {
+          response = await handleUnban(guild, interaction.options.getString("user_id")!, user);
         } else if (commandName === "kick") {
           response = await handleKick(guild, interaction.options.getUser("user"), user, interaction.options.getString("reason") || "No reason");
         } else if (commandName === "timeout") {
@@ -296,6 +321,8 @@ export async function startBot() {
         let response: any = "";
         if (commandName === "ban") {
           response = await handleBan(message.guild, targetUser, message.author, args.slice(1).join(" ") || "No reason");
+        } else if (commandName === "unban") {
+          response = await handleUnban(message.guild, args[0], message.author);
         } else if (commandName === "kick") {
           response = await handleKick(message.guild, targetUser, message.author, args.slice(1).join(" ") || "No reason");
         } else if (commandName === "timeout") {
