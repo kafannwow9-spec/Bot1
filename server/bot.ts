@@ -1,4 +1,4 @@
-import { Client, GatewayIntentBits, Events, REST, Routes, SlashCommandBuilder, PermissionFlagsBits, type Interaction } from "discord.js";
+import { Client, GatewayIntentBits, Events, REST, Routes, SlashCommandBuilder, PermissionFlagsBits, type Interaction, Message, EmbedBuilder } from "discord.js";
 import { storage } from "./storage";
 
 const client = new Client({
@@ -9,6 +9,16 @@ const client = new Client({
     GatewayIntentBits.GuildMembers,
   ],
 });
+
+const TIMEOUT_EMOJI = "<:1000069623:1459307922252103764>";
+
+const moderationCommands = [
+  { name: "ban", description: "Ban a user" },
+  { name: "kick", description: "Kick a user" },
+  { name: "timeout", description: "Timeout a user" },
+  { name: "warn", description: "Warn a user" },
+  { name: "nick", description: "Change a user's nickname" },
+];
 
 const commands = [
   new SlashCommandBuilder()
@@ -27,7 +37,7 @@ const commands = [
     .setName("timeout")
     .setDescription("Timeout a user")
     .addUserOption(option => option.setName("user").setDescription("The user to timeout").setRequired(true))
-    .addIntegerOption(option => option.setName("duration").setDescription("Duration in minutes").setRequired(true))
+    .addStringOption(option => option.setName("duration").setDescription("Duration (e.g. 1d, 1h, 30m)").setRequired(true))
     .addStringOption(option => option.setName("reason").setDescription("Reason for timeout"))
     .setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers),
   new SlashCommandBuilder()
@@ -42,215 +52,213 @@ const commands = [
     .addUserOption(option => option.setName("user").setDescription("The user").setRequired(true))
     .addStringOption(option => option.setName("nickname").setDescription("The new nickname").setRequired(true))
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageNicknames),
+  new SlashCommandBuilder()
+    .setName("alias")
+    .setDescription("Add a shortcut for a command")
+    .addStringOption(option => 
+      option.setName("command")
+        .setDescription("The command to alias")
+        .setRequired(true)
+        .addChoices(...moderationCommands.map(c => ({ name: c.name, value: c.name })))
+    )
+    .addStringOption(option => option.setName("shortcut").setDescription("The shortcut (e.g. tm)").setRequired(true))
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild),
 ];
 
-const badWords = ["badword1", "badword2", "idiot", "stupid"]; // Add more as needed
+const badWords = ["badword1", "badword2", "idiot", "stupid"];
+
+function parseDuration(durationStr: string): number {
+  const match = durationStr.match(/^(\d+)([dhms])$/);
+  if (!match) return 60 * 1000; // Default 1 minute
+  const value = parseInt(match[1]);
+  const unit = match[2];
+  switch (unit) {
+    case 'd': return value * 24 * 60 * 60 * 1000;
+    case 'h': return value * 60 * 60 * 1000;
+    case 'm': return value * 60 * 1000;
+    case 's': return value * 1000;
+    default: return value * 60 * 1000;
+  }
+}
+
+async function handleBan(guild: any, targetUser: any, moderator: any, reason: string) {
+  const member = await guild.members.fetch(targetUser.id);
+  if (!member?.bannable) return "I cannot ban this user.";
+  await member.ban({ reason });
+  await storage.createModerationLog({
+    guildId: guild.id,
+    action: "Ban",
+    targetUser: targetUser.tag,
+    moderator: moderator.tag,
+    reason,
+  });
+  return `Banned ${targetUser.tag} for: ${reason}`;
+}
+
+async function handleKick(guild: any, targetUser: any, moderator: any, reason: string) {
+  const member = await guild.members.fetch(targetUser.id);
+  if (!member?.kickable) return "I cannot kick this user.";
+  await member.kick(reason);
+  await storage.createModerationLog({
+    guildId: guild.id,
+    action: "Kick",
+    targetUser: targetUser.tag,
+    moderator: moderator.tag,
+    reason,
+  });
+  return `Kicked ${targetUser.tag} for: ${reason}`;
+}
+
+async function handleTimeout(guild: any, targetUser: any, moderator: any, durationStr: string, reason: string) {
+  const member = await guild.members.fetch(targetUser.id);
+  if (!member?.moderatable) return "I cannot timeout this user.";
+  const durationMs = parseDuration(durationStr);
+  await member.timeout(durationMs, reason);
+  await storage.createModerationLog({
+    guildId: guild.id,
+    action: "Timeout",
+    targetUser: targetUser.tag,
+    moderator: moderator.tag,
+    reason: `${reason} (${durationStr})`,
+  });
+  // Specific response: **تم إسكات ,يوزر الشخص بدون منشن ويحط هذا ايموجي البوت <:1000069623:1459307922252103764> **
+  return `**تم إسكات ,${targetUser.username} ${TIMEOUT_EMOJI}**`;
+}
+
+async function handleWarn(guild: any, targetUser: any, moderator: any, reason: string) {
+  await storage.createModerationLog({
+    guildId: guild.id,
+    action: "Warn",
+    targetUser: targetUser.tag,
+    moderator: moderator.tag,
+    reason,
+  });
+  return `Warned ${targetUser.tag} for: ${reason}`;
+}
+
+async function handleNick(guild: any, targetUser: any, moderator: any, nickname: string) {
+  const member = await guild.members.fetch(targetUser.id);
+  if (!member?.manageable) return "I cannot change this user's nickname.";
+  await member.setNickname(nickname);
+  await storage.createModerationLog({
+    guildId: guild.id,
+    action: "Nick",
+    targetUser: targetUser.tag,
+    moderator: moderator.tag,
+    reason: `Changed nickname to ${nickname}`,
+  });
+  return `Changed nickname for ${targetUser.tag} to ${nickname}`;
+}
 
 export async function startBot() {
-  if (!process.env.DISCORD_TOKEN) {
-    console.log("DISCORD_TOKEN not found, bot will not start.");
-    return;
-  }
+  if (!process.env.DISCORD_TOKEN) return;
 
   try {
     const rest = new REST({ version: "10" }).setToken(process.env.DISCORD_TOKEN);
 
     client.on(Events.ClientReady, async () => {
-      console.log(`Logged in as ${client.user?.tag}!`);
-      
       if (process.env.DISCORD_CLIENT_ID) {
-        try {
-          console.log("Started refreshing application (/) commands.");
-          await rest.put(Routes.applicationCommands(process.env.DISCORD_CLIENT_ID), {
-            body: commands,
-          });
-          console.log("Successfully reloaded application (/) commands.");
-        } catch (error) {
-          console.error(error);
-        }
+        await rest.put(Routes.applicationCommands(process.env.DISCORD_CLIENT_ID), { body: commands });
       }
     });
 
     client.on(Events.InteractionCreate, async (interaction) => {
       if (!interaction.isChatInputCommand()) return;
-
-      const { commandName, guildId, user } = interaction;
-      if (!guildId) return;
+      const { commandName, guildId, user, guild } = interaction;
+      if (!guildId || !guild) return;
 
       try {
+        let response = "";
         if (commandName === "ban") {
-          const target = interaction.options.getUser("user");
-          const reason = interaction.options.getString("reason") || "No reason provided";
-          const member = await interaction.guild?.members.fetch(target?.id!);
-          
-          if (member?.bannable) {
-            await member.ban({ reason });
-            await storage.createModerationLog({
-              guildId,
-              action: "Ban",
-              targetUser: target?.tag || "Unknown",
-              moderator: user.tag,
-              reason,
-            });
-            await interaction.reply(`Banned ${target?.tag} for: ${reason}`);
-          } else {
-            await interaction.reply({ content: "I cannot ban this user.", ephemeral: true });
-          }
+          response = await handleBan(guild, interaction.options.getUser("user"), user, interaction.options.getString("reason") || "No reason");
         } else if (commandName === "kick") {
-          const target = interaction.options.getUser("user");
-          const reason = interaction.options.getString("reason") || "No reason provided";
-          const member = await interaction.guild?.members.fetch(target?.id!);
-
-          if (member?.kickable) {
-            await member.kick(reason);
-            await storage.createModerationLog({
-              guildId,
-              action: "Kick",
-              targetUser: target?.tag || "Unknown",
-              moderator: user.tag,
-              reason,
-            });
-            await interaction.reply(`Kicked ${target?.tag} for: ${reason}`);
-          } else {
-            await interaction.reply({ content: "I cannot kick this user.", ephemeral: true });
-          }
+          response = await handleKick(guild, interaction.options.getUser("user"), user, interaction.options.getString("reason") || "No reason");
         } else if (commandName === "timeout") {
-          const target = interaction.options.getUser("user");
-          const duration = interaction.options.getInteger("duration") || 60;
-          const reason = interaction.options.getString("reason") || "No reason provided";
-          const member = await interaction.guild?.members.fetch(target?.id!);
-
-          if (member?.moderatable) {
-            await member.timeout(duration * 60 * 1000, reason);
-             await storage.createModerationLog({
-              guildId,
-              action: "Timeout",
-              targetUser: target?.tag || "Unknown",
-              moderator: user.tag,
-              reason: `${reason} (${duration}m)`,
-            });
-            await interaction.reply(`Timed out ${target?.tag} for ${duration} minutes.`);
-          } else {
-            await interaction.reply({ content: "I cannot timeout this user.", ephemeral: true });
-          }
+          response = await handleTimeout(guild, interaction.options.getUser("user"), user, interaction.options.getString("duration")!, interaction.options.getString("reason") || "No reason");
         } else if (commandName === "warn") {
-           const target = interaction.options.getUser("user");
-           const reason = interaction.options.getString("reason")!;
-           
-           await storage.createModerationLog({
-              guildId,
-              action: "Warn",
-              targetUser: target?.tag || "Unknown",
-              moderator: user.tag,
-              reason,
-            });
-            // DM the user ideally, but replying in chat for now
-           await interaction.reply(`Warned ${target?.tag} for: ${reason}`);
+          response = await handleWarn(guild, interaction.options.getUser("user"), user, interaction.options.getString("reason")!);
         } else if (commandName === "nick") {
-          const target = interaction.options.getUser("user");
-          const nickname = interaction.options.getString("nickname")!;
-          const member = await interaction.guild?.members.fetch(target?.id!);
-
-          if (member?.manageable) {
-            await member.setNickname(nickname);
-             await storage.createModerationLog({
-              guildId,
-              action: "Nick",
-              targetUser: target?.tag || "Unknown",
-              moderator: user.tag,
-              reason: `Changed nickname to ${nickname}`,
-            });
-            await interaction.reply(`Changed nickname for ${target?.tag} to ${nickname}`);
-          } else {
-            await interaction.reply({ content: "I cannot change this user's nickname.", ephemeral: true });
-          }
+          response = await handleNick(guild, interaction.options.getUser("user"), user, interaction.options.getString("nickname")!);
+        } else if (commandName === "alias") {
+          const cmd = interaction.options.getString("command")!;
+          const shortcut = interaction.options.getString("shortcut")!;
+          await storage.addCommandAlias({ guildId, alias: shortcut, command: cmd });
+          response = `Added alias: \`${shortcut}\` -> \`${cmd}\``;
         }
+        await interaction.reply(response);
       } catch (error) {
         console.error(error);
-        if (interaction.replied || interaction.deferred) {
-            await interaction.followUp({ content: 'There was an error executing this command!', ephemeral: true });
-        } else {
-            await interaction.reply({ content: 'There was an error executing this command!', ephemeral: true });
-        }
+        await interaction.reply({ content: "Error executing command", ephemeral: true });
       }
     });
 
-    client.on(Events.MessageCreate, async (message) => {
+    client.on(Events.MessageCreate, async (message: Message) => {
       if (message.author.bot || !message.guildId) return;
 
       const settings = await storage.getBotSettings(message.guildId);
+      const prefix = settings?.prefix || "!";
+      
+      // Handle Aliases and Text Commands
+      if (message.content.startsWith(prefix)) {
+        const args = message.content.slice(prefix.length).trim().split(/ +/);
+        const commandOrAlias = args.shift()?.toLowerCase();
+        if (!commandOrAlias) return;
+
+        const aliases = await storage.getCommandAliases(message.guildId);
+        const aliasEntry = aliases.find(a => a.alias === commandOrAlias);
+        const commandName = aliasEntry ? aliasEntry.command : commandOrAlias;
+
+        // Check permissions
+        if (["ban", "kick", "timeout", "warn", "nick"].includes(commandName)) {
+           if (!message.member?.permissions.has(PermissionFlagsBits.ModerateMembers)) {
+             return message.reply("No permission.");
+           }
+        }
+
+        const targetUser = message.mentions.users.first();
+        if (!targetUser && ["ban", "kick", "timeout", "warn", "nick"].includes(commandName)) {
+           return message.reply("Please mention a user.");
+        }
+
+        let response = "";
+        const reason = args.slice(1).join(" ") || "No reason";
+
+        if (commandName === "ban") {
+          response = await handleBan(message.guild, targetUser, message.author, reason);
+        } else if (commandName === "kick") {
+          response = await handleKick(message.guild, targetUser, message.author, reason);
+        } else if (commandName === "timeout") {
+          const duration = args[1] || "1h";
+          response = await handleTimeout(message.guild, targetUser, message.author, duration, reason);
+        } else if (commandName === "warn") {
+          response = await handleWarn(message.guild, targetUser, message.author, reason);
+        } else if (commandName === "nick") {
+          const nickname = args.slice(1).join(" ");
+          response = await handleNick(message.guild, targetUser, message.author, nickname);
+        }
+
+        if (response) await message.reply(response);
+        return;
+      }
+
+      // Protections
       if (!settings) return;
-
-      // Anti-Link
-      if (settings.antiLink) {
-        if (message.content.includes("http://") || message.content.includes("https://")) {
-          if (message.member?.permissions.has(PermissionFlagsBits.Administrator)) return; // Ignore admins
-          
+      if (settings.antiLink && (message.content.includes("http://") || message.content.includes("https://"))) {
+        if (!message.member?.permissions.has(PermissionFlagsBits.Administrator)) {
           await message.delete();
-          await message.channel.send(`${message.author}, links are not allowed here!`);
-          await storage.createModerationLog({
-              guildId: message.guildId,
-              action: "Auto-Mod",
-              targetUser: message.author.tag,
-              moderator: "Bot",
-              reason: "Anti-Link: Posted a link",
-            });
+          await message.channel.send(`${message.author}, links not allowed!`);
         }
       }
-
-      // Anti-Swear
-      if (settings.antiSwear) {
-        if (badWords.some(word => message.content.toLowerCase().includes(word))) {
-           if (message.member?.permissions.has(PermissionFlagsBits.Administrator)) return;
-
-           await message.delete();
-           await message.channel.send(`${message.author}, watch your language!`);
-            await storage.createModerationLog({
-              guildId: message.guildId,
-              action: "Auto-Mod",
-              targetUser: message.author.tag,
-              moderator: "Bot",
-              reason: "Anti-Swear: Used bad word",
-            });
+      if (settings.antiSwear && badWords.some(word => message.content.toLowerCase().includes(word))) {
+        if (!message.member?.permissions.has(PermissionFlagsBits.Administrator)) {
+          await message.delete();
+          await message.channel.send(`${message.author}, watch your language!`);
         }
       }
-    });
-    
-    // Anti-Nuke (Room Protection) - simplified as Channel Delete listener
-    client.on(Events.ChannelDelete, async (channel) => {
-       if (channel.isDMBased()) return;
-       const guildId = channel.guild.id;
-       const settings = await storage.getBotSettings(guildId);
-       
-       if (settings?.antiNuke) {
-         // In a real anti-nuke, we would check audit logs to see WHO deleted it and ban them if not whitelisted
-         // For now, we'll just log it.
-         // Fetch audit logs
-         try {
-            const auditLogs = await channel.guild.fetchAuditLogs({
-                type: 12, // CHANNEL_DELETE
-                limit: 1,
-            });
-            const entry = auditLogs.entries.first();
-            if (entry) {
-                const executor = entry.executor;
-                await storage.createModerationLog({
-                    guildId,
-                    action: "Anti-Nuke",
-                    targetUser: executor?.tag || "Unknown",
-                    moderator: "Bot",
-                    reason: `Channel ${channel.name} was deleted.`,
-                });
-                // TODO: Logic to ban executor if not admin/whitelisted
-            }
-         } catch (e) {
-             console.error("Failed to fetch audit logs for anti-nuke", e);
-         }
-       }
     });
 
     await client.login(process.env.DISCORD_TOKEN);
   } catch (error) {
-    console.error("Failed to start bot:", error);
+    console.error("Bot failed:", error);
   }
 }

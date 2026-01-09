@@ -18,6 +18,11 @@ export interface IStorage {
   // Logs
   getModerationLogs(guildId: string): Promise<ModerationLog[]>;
   createModerationLog(log: InsertModerationLog): Promise<ModerationLog>;
+
+  // Aliases
+  getCommandAliases(guildId: string): Promise<CommandAlias[]>;
+  addCommandAlias(alias: InsertCommandAlias): Promise<CommandAlias>;
+  deleteCommandAlias(guildId: string, alias: string): Promise<void>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -61,6 +66,24 @@ export class DatabaseStorage implements IStorage {
   async createModerationLog(log: InsertModerationLog): Promise<ModerationLog> {
     const [created] = await db.insert(moderationLogs).values(log).returning();
     return created;
+  }
+
+  async getCommandAliases(guildId: string): Promise<CommandAlias[]> {
+    return await db
+      .select()
+      .from(commandAliases)
+      .where(eq(commandAliases.guildId, guildId));
+  }
+
+  async addCommandAlias(alias: InsertCommandAlias): Promise<CommandAlias> {
+    const [created] = await db.insert(commandAliases).values(alias).returning();
+    return created;
+  }
+
+  async deleteCommandAlias(guildId: string, alias: string): Promise<void> {
+    await db
+      .delete(commandAliases)
+      .where(sql`${commandAliases.guildId} = ${guildId} AND ${commandAliases.alias} = ${alias}`);
   }
 }
 
