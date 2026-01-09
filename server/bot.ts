@@ -13,11 +13,14 @@ const client = new Client({
 
 const TIMEOUT_EMOJI = "<:1000069623:1459307922252103764>";
 const WARN_EMOJI = "<:1000069628:1459314982574489876>";
+const UNTIMEOUT_EMOJI = "<:Talk:1459320327837581383>";
+const BAN_EMOJI = "<:kick:1459321440720650312>";
 
 const moderationCommands = [
   { name: "ban", description: "Ban a user" },
   { name: "kick", description: "Kick a user" },
   { name: "timeout", description: "Timeout a user" },
+  { name: "untimeout", description: "Remove timeout from a user" },
   { name: "warn", description: "Warn a user" },
   { name: "nick", description: "Change a user's nickname" },
 ];
@@ -41,6 +44,11 @@ const commands = [
     .addUserOption(option => option.setName("user").setDescription("The user to timeout").setRequired(true))
     .addStringOption(option => option.setName("duration").setDescription("Duration (e.g. 1d, 1h, 30m)").setRequired(true))
     .addStringOption(option => option.setName("reason").setDescription("Reason for timeout"))
+    .setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers),
+  new SlashCommandBuilder()
+    .setName("untimeout")
+    .setDescription("Remove timeout from a user")
+    .addUserOption(option => option.setName("user").setDescription("The user").setRequired(true))
     .setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers),
   new SlashCommandBuilder()
     .setName("warn")
@@ -94,7 +102,7 @@ async function handleBan(guild: any, targetUser: any, moderator: any, reason: st
       moderator: moderator.tag,
       reason,
     });
-    return `**تم حظر ${targetUser.username} بنجاح. ✅**`;
+    return `**لقد تم حظر ${targetUser.username} من السيرفر ، ${BAN_EMOJI}**`;
   } catch (e) {
     return "**حدث خطأ أثناء محاولة الحظر. 🙄**";
   }
@@ -205,6 +213,25 @@ async function handleNick(guild: any, targetUser: any, moderator: any, nickname:
   }
 }
 
+async function handleUntimeout(guild: any, targetUser: any, moderator: any) {
+  try {
+    const member = await guild.members.fetch(targetUser.id);
+    if (!member?.moderatable) return "**لايمكنني فك الإسكات عن هذا الشخص، 🙄**";
+    await member.timeout(null);
+    await storage.createModerationLog({
+      guildId: guild.id,
+      action: "Untimeout",
+      targetUser: targetUser.tag,
+      targetUserId: targetUser.id,
+      moderator: moderator.tag,
+      reason: "Un-timeout",
+    });
+    return `**لقد تم فك الإسكات عن ، ${targetUser.username} ${UNTIMEOUT_EMOJI}**`;
+  } catch (e) {
+    return "**حدث خطأ أثناء محاولة فك الإسكات. 🙄**";
+  }
+}
+
 export async function startBot() {
   if (!process.env.DISCORD_TOKEN) return;
 
@@ -230,6 +257,8 @@ export async function startBot() {
           response = await handleKick(guild, interaction.options.getUser("user"), user, interaction.options.getString("reason") || "No reason");
         } else if (commandName === "timeout") {
           response = await handleTimeout(guild, interaction.options.getUser("user"), user, interaction.options.getString("duration")!, interaction.options.getString("reason") || "No reason");
+        } else if (commandName === "untimeout") {
+          response = await handleUntimeout(guild, interaction.options.getUser("user"), user);
         } else if (commandName === "warn") {
           response = await handleWarn(guild, interaction.options.getUser("user"), user, interaction.options.getString("reason") || "No reason");
         } else if (commandName === "nick") {
@@ -273,6 +302,8 @@ export async function startBot() {
           const duration = args[1]?.match(/^\d+[dhms]$/) ? args[1] : "1h";
           const reason = args[1]?.match(/^\d+[dhms]$/) ? args.slice(2).join(" ") : args.slice(1).join(" ");
           response = await handleTimeout(message.guild, targetUser, message.author, duration, reason || "No reason");
+        } else if (commandName === "untimeout") {
+          response = await handleUntimeout(message.guild, targetUser, message.author);
         } else if (commandName === "warn") {
           response = await handleWarn(message.guild, targetUser, message.author, args.slice(1).join(" ") || "No reason");
         } else if (commandName === "nick") {
