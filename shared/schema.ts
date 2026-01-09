@@ -26,6 +26,7 @@ export const moderationLogs = pgTable("moderation_logs", {
   guildId: text("guild_id").notNull(),
   action: text("action").notNull(), // Ban, Kick, Timeout, Warn, Nick
   targetUser: text("target_user").notNull(), // Username or ID
+  targetUserId: text("target_user_id").notNull(), // Store ID for querying
   moderator: text("moderator").notNull(),
   reason: text("reason"),
   createdAt: timestamp("created_at").defaultNow(),

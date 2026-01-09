@@ -66,6 +66,16 @@ export class DatabaseStorage implements IStorage {
       .orderBy(desc(moderationLogs.createdAt));
   }
 
+  async getWarningsForUser(guildId: string, userId: string): Promise<ModerationLog[]> {
+    return await db
+      .select()
+      .from(moderationLogs)
+      .where(
+        sql`${moderationLogs.guildId} = ${guildId} AND ${moderationLogs.targetUserId} = ${userId} AND ${moderationLogs.action} = 'Warn'`
+      )
+      .orderBy(desc(moderationLogs.createdAt));
+  }
+
   async createModerationLog(log: InsertModerationLog): Promise<ModerationLog> {
     const [created] = await db.insert(moderationLogs).values(log).returning();
     return created;

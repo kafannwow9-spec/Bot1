@@ -1,5 +1,6 @@
 import { Client, GatewayIntentBits, Events, REST, Routes, SlashCommandBuilder, PermissionFlagsBits, type Interaction, Message, EmbedBuilder } from "discord.js";
 import { storage } from "./storage";
+import { format } from "date-fns";
 
 const client = new Client({
   intents: [
@@ -11,6 +12,7 @@ const client = new Client({
 });
 
 const TIMEOUT_EMOJI = "<:1000069623:1459307922252103764>";
+const WARN_EMOJI = "<:1000069628:1459314982574489876>";
 
 const moderationCommands = [
   { name: "ban", description: "Ban a user" },
@@ -44,7 +46,7 @@ const commands = [
     .setName("warn")
     .setDescription("Warn a user")
     .addUserOption(option => option.setName("user").setDescription("The user to warn").setRequired(true))
-    .addStringOption(option => option.setName("reason").setDescription("Reason for warning").setRequired(true))
+    .addStringOption(option => option.setName("reason").setDescription("Reason for warning"))
     .setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers),
   new SlashCommandBuilder()
     .setName("nick")
@@ -65,11 +67,9 @@ const commands = [
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild),
 ];
 
-const badWords = ["badword1", "badword2", "idiot", "stupid"];
-
 function parseDuration(durationStr: string): number {
   const match = durationStr.match(/^(\d+)([dhms])$/);
-  if (!match) return 60 * 1000; // Default 1 minute
+  if (!match) return 60 * 1000;
   const value = parseInt(match[1]);
   const unit = match[2];
   switch (unit) {
@@ -82,47 +82,61 @@ function parseDuration(durationStr: string): number {
 }
 
 async function handleBan(guild: any, targetUser: any, moderator: any, reason: string) {
-  const member = await guild.members.fetch(targetUser.id);
-  if (!member?.bannable) return "I cannot ban this user.";
-  await member.ban({ reason });
-  await storage.createModerationLog({
-    guildId: guild.id,
-    action: "Ban",
-    targetUser: targetUser.tag,
-    moderator: moderator.tag,
-    reason,
-  });
-  return `Banned ${targetUser.tag} for: ${reason}`;
+  try {
+    const member = await guild.members.fetch(targetUser.id);
+    if (!member?.bannable) return "**لايمكنني إعطاء بان لهذا الشخص، 🙄**";
+    await member.ban({ reason });
+    await storage.createModerationLog({
+      guildId: guild.id,
+      action: "Ban",
+      targetUser: targetUser.tag,
+      targetUserId: targetUser.id,
+      moderator: moderator.tag,
+      reason,
+    });
+    return `**تم حظر ${targetUser.username} بنجاح. ✅**`;
+  } catch (e) {
+    return "**حدث خطأ أثناء محاولة الحظر. 🙄**";
+  }
 }
 
 async function handleKick(guild: any, targetUser: any, moderator: any, reason: string) {
-  const member = await guild.members.fetch(targetUser.id);
-  if (!member?.kickable) return "I cannot kick this user.";
-  await member.kick(reason);
-  await storage.createModerationLog({
-    guildId: guild.id,
-    action: "Kick",
-    targetUser: targetUser.tag,
-    moderator: moderator.tag,
-    reason,
-  });
-  return `Kicked ${targetUser.tag} for: ${reason}`;
+  try {
+    const member = await guild.members.fetch(targetUser.id);
+    if (!member?.kickable) return "**لايمكنني طرد هذا الشخص، 🙄**";
+    await member.kick(reason);
+    await storage.createModerationLog({
+      guildId: guild.id,
+      action: "Kick",
+      targetUser: targetUser.tag,
+      targetUserId: targetUser.id,
+      moderator: moderator.tag,
+      reason,
+    });
+    return `**تم طرد ${targetUser.username} بنجاح. ✅**`;
+  } catch (e) {
+    return "**حدث خطأ أثناء محاولة الطرد. 🙄**";
+  }
 }
 
 async function handleTimeout(guild: any, targetUser: any, moderator: any, durationStr: string, reason: string) {
-  const member = await guild.members.fetch(targetUser.id);
-  if (!member?.moderatable) return "I cannot timeout this user.";
-  const durationMs = parseDuration(durationStr);
-  await member.timeout(durationMs, reason);
-  await storage.createModerationLog({
-    guildId: guild.id,
-    action: "Timeout",
-    targetUser: targetUser.tag,
-    moderator: moderator.tag,
-    reason: `${reason} (${durationStr})`,
-  });
-  // Specific response: **تم إسكات ,يوزر الشخص بدون منشن ويحط هذا ايموجي البوت <:1000069623:1459307922252103764> **
-  return `**تم إسكات ,${targetUser.username} ${TIMEOUT_EMOJI}**`;
+  try {
+    const member = await guild.members.fetch(targetUser.id);
+    if (!member?.moderatable) return "**لايمكنني إسكات هذا الشخص، 🙄**";
+    const durationMs = parseDuration(durationStr);
+    await member.timeout(durationMs, reason);
+    await storage.createModerationLog({
+      guildId: guild.id,
+      action: "Timeout",
+      targetUser: targetUser.tag,
+      targetUserId: targetUser.id,
+      moderator: moderator.tag,
+      reason: `${reason} (${durationStr})`,
+    });
+    return `**تم إسكات ,${targetUser.username} ${TIMEOUT_EMOJI}**`;
+  } catch (e) {
+    return "**حدث خطأ أثناء محاولة الإسكات. 🙄**";
+  }
 }
 
 async function handleWarn(guild: any, targetUser: any, moderator: any, reason: string) {
@@ -130,24 +144,65 @@ async function handleWarn(guild: any, targetUser: any, moderator: any, reason: s
     guildId: guild.id,
     action: "Warn",
     targetUser: targetUser.tag,
+    targetUserId: targetUser.id,
     moderator: moderator.tag,
     reason,
   });
-  return `Warned ${targetUser.tag} for: ${reason}`;
+
+  const warnings = await (storage as any).getWarningsForUser(guild.id, targetUser.id);
+  const today = new Date();
+  const warningsToday = warnings.filter((w: any) => {
+    const d = new Date(w.createdAt);
+    return d.getDate() === today.getDate() && d.getMonth() === today.getMonth() && d.getFullYear() === today.getFullYear();
+  });
+
+  const count = warningsToday.length;
+  let escalationMsg = "";
+
+  try {
+    const member = await guild.members.fetch(targetUser.id);
+    if (member?.moderatable) {
+      if (count === 2) {
+        await member.timeout(5 * 60 * 1000, "تخطي التحذير الثاني");
+        escalationMsg = "\n**تم إسكات الشخص لمدة 5 دقائق لتلقيه تحذيرين.**";
+      } else if (count === 3) {
+        await member.timeout(15 * 60 * 1000, "تخطي التحذير الثالث");
+        escalationMsg = "\n**تم إسكات الشخص لمدة 15 دقيقة لتلقيه 3 تحذيرات.**";
+      } else if (count > 3) {
+        const multiplier = Math.pow(2, count - 3);
+        const duration = 15 * multiplier * 60 * 1000;
+        await member.timeout(duration, `تخطي التحذير ${count}`);
+        escalationMsg = `\n**تم إسكات الشخص لمدة ${15 * multiplier} دقيقة لتكرار التحذيرات.**`;
+      }
+    }
+  } catch (e) {
+    console.error("Escalation failed", e);
+  }
+
+  const embed = new EmbedBuilder()
+    .setColor(0xFF0000)
+    .setDescription(`**لقد تم تحذير <@${targetUser.id}>${reason !== "No reason" ? `، بسبب ${reason}` : ""} ${WARN_EMOJI}**${escalationMsg}`);
+
+  return { embeds: [embed] };
 }
 
 async function handleNick(guild: any, targetUser: any, moderator: any, nickname: string) {
-  const member = await guild.members.fetch(targetUser.id);
-  if (!member?.manageable) return "I cannot change this user's nickname.";
-  await member.setNickname(nickname);
-  await storage.createModerationLog({
-    guildId: guild.id,
-    action: "Nick",
-    targetUser: targetUser.tag,
-    moderator: moderator.tag,
-    reason: `Changed nickname to ${nickname}`,
-  });
-  return `Changed nickname for ${targetUser.tag} to ${nickname}`;
+  try {
+    const member = await guild.members.fetch(targetUser.id);
+    if (!member?.manageable) return "**لايمكنني تغيير لقب هذا الشخص، 🙄**";
+    await member.setNickname(nickname);
+    await storage.createModerationLog({
+      guildId: guild.id,
+      action: "Nick",
+      targetUser: targetUser.tag,
+      targetUserId: targetUser.id,
+      moderator: moderator.tag,
+      reason: `Changed nickname to ${nickname}`,
+    });
+    return `**تم تغيير لقب ${targetUser.username} بنجاح. ✅**`;
+  } catch (e) {
+    return "**حدث خطأ أثناء محاولة تغيير اللقب. 🙄**";
+  }
 }
 
 export async function startBot() {
@@ -168,7 +223,7 @@ export async function startBot() {
       if (!guildId || !guild) return;
 
       try {
-        let response = "";
+        let response: any = "";
         if (commandName === "ban") {
           response = await handleBan(guild, interaction.options.getUser("user"), user, interaction.options.getString("reason") || "No reason");
         } else if (commandName === "kick") {
@@ -176,87 +231,81 @@ export async function startBot() {
         } else if (commandName === "timeout") {
           response = await handleTimeout(guild, interaction.options.getUser("user"), user, interaction.options.getString("duration")!, interaction.options.getString("reason") || "No reason");
         } else if (commandName === "warn") {
-          response = await handleWarn(guild, interaction.options.getUser("user"), user, interaction.options.getString("reason")!);
+          response = await handleWarn(guild, interaction.options.getUser("user"), user, interaction.options.getString("reason") || "No reason");
         } else if (commandName === "nick") {
           response = await handleNick(guild, interaction.options.getUser("user"), user, interaction.options.getString("nickname")!);
         } else if (commandName === "alias") {
           const cmd = interaction.options.getString("command")!;
           const shortcut = interaction.options.getString("shortcut")!;
           await storage.addCommandAlias({ guildId, alias: shortcut, command: cmd });
-          response = `Added alias: \`${shortcut}\` -> \`${cmd}\``;
+          response = `تم إضافة الاختصار: \`${shortcut}\` -> \`${cmd}\``;
         }
         await interaction.reply(response);
       } catch (error) {
         console.error(error);
-        await interaction.reply({ content: "Error executing command", ephemeral: true });
+        await interaction.reply({ content: "خطأ في تنفيذ الأمر", ephemeral: true });
       }
     });
 
     client.on(Events.MessageCreate, async (message: Message) => {
       if (message.author.bot || !message.guildId) return;
 
-      const settings = await storage.getBotSettings(message.guildId);
       const args = message.content.trim().split(/ +/);
       const commandOrAlias = args.shift()?.toLowerCase();
       if (!commandOrAlias) return;
 
       const aliases = await storage.getCommandAliases(message.guildId);
       const aliasEntry = aliases.find(a => a.alias === commandOrAlias);
-      
-      // If it's a known command or a registered alias, process it
       const isKnownCommand = ["ban", "kick", "timeout", "warn", "nick"].includes(commandOrAlias);
       const commandName = aliasEntry ? aliasEntry.command : (isKnownCommand ? commandOrAlias : null);
 
       if (commandName) {
-        // Check permissions
-        if (!message.member?.permissions.has(PermissionFlagsBits.ModerateMembers)) {
-          return; // Silently ignore if no perms to avoid spam
-        }
-
+        if (!message.member?.permissions.has(PermissionFlagsBits.ModerateMembers)) return;
         const targetUser = message.mentions.users.first();
-        if (!targetUser) {
-          return; // Silently ignore if no user mentioned
-        }
+        if (!targetUser) return;
 
-        let response = "";
-        const reason = args.slice(1).join(" ") || "No reason";
-
+        let response: any = "";
         if (commandName === "ban") {
-          response = await handleBan(message.guild, targetUser, message.author, reason);
+          response = await handleBan(message.guild, targetUser, message.author, args.slice(1).join(" ") || "No reason");
         } else if (commandName === "kick") {
-          response = await handleKick(message.guild, targetUser, message.author, reason);
+          response = await handleKick(message.guild, targetUser, message.author, args.slice(1).join(" ") || "No reason");
         } else if (commandName === "timeout") {
-          const duration = args[0]?.match(/^\d+[dhms]$/) ? args[0] : "1h";
-          const finalReason = args[0]?.match(/^\d+[dhms]$/) ? args.slice(1).join(" ") : args.join(" ");
-          response = await handleTimeout(message.guild, targetUser, message.author, duration, finalReason || "No reason");
+          const duration = args[1]?.match(/^\d+[dhms]$/) ? args[1] : "1h";
+          const reason = args[1]?.match(/^\d+[dhms]$/) ? args.slice(2).join(" ") : args.slice(1).join(" ");
+          response = await handleTimeout(message.guild, targetUser, message.author, duration, reason || "No reason");
         } else if (commandName === "warn") {
-          response = await handleWarn(message.guild, targetUser, message.author, reason);
+          response = await handleWarn(message.guild, targetUser, message.author, args.slice(1).join(" ") || "No reason");
         } else if (commandName === "nick") {
-          const nickname = args.slice(1).join(" ");
-          response = await handleNick(message.guild, targetUser, message.author, nickname);
+          response = await handleNick(message.guild, targetUser, message.author, args.slice(1).join(" "));
         }
-
         if (response) await message.reply(response);
         return;
       }
 
-      // Protections
-      if (!settings) return;
-      if (settings.antiLink && (message.content.includes("http://") || message.content.includes("https://"))) {
-        if (!message.member?.permissions.has(PermissionFlagsBits.Administrator)) {
-          await message.delete();
-          if (message.channel.isTextBased() && 'send' in message.channel) {
-            await message.channel.send(`${message.author}, links not allowed!`);
-          }
+      // Handle .warnings command
+      if (message.content.startsWith(".warnings")) {
+        const targetUser = message.mentions.users.first() || message.author;
+        const warnings = await (storage as any).getWarningsForUser(message.guildId, targetUser.id);
+        
+        const embed = new EmbedBuilder()
+          .setTitle(`سجل التحذيرات لـ ${targetUser.username}`)
+          .setColor(0xFF0000)
+          .setThumbnail(targetUser.displayAvatarURL());
+
+        if (warnings.length === 0) {
+          embed.setDescription("لا يوجد تحذيرات مسجلة لهذا الشخص.");
+        } else {
+          warnings.forEach((w: any, i: number) => {
+            const dateStr = format(new Date(w.createdAt), "yyyy/MM/dd HH:mm");
+            embed.addFields({
+              name: `تحذير #${i + 1}`,
+              value: `**المشرف:** ${w.moderator}\n**السبب:** ${w.reason || "لا يوجد"}\n**التاريخ:** ${dateStr}`,
+              inline: false
+            });
+          });
         }
-      }
-      if (settings.antiSwear && badWords.some(word => message.content.toLowerCase().includes(word))) {
-        if (!message.member?.permissions.has(PermissionFlagsBits.Administrator)) {
-          await message.delete();
-          if (message.channel.isTextBased() && 'send' in message.channel) {
-            await message.channel.send(`${message.author}, watch your language!`);
-          }
-        }
+        await message.reply({ embeds: [embed] });
+        return;
       }
     });
 
