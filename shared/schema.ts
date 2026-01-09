@@ -1,18 +1,33 @@
-import { sql } from "drizzle-orm";
-import { pgTable, text, varchar } from "drizzle-orm/pg-core";
+import { pgTable, text, serial, boolean, timestamp, jsonb } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
-export const users = pgTable("users", {
-  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
-  username: text("username").notNull().unique(),
-  password: text("password").notNull(),
+// Settings for each guild
+export const botSettings = pgTable("bot_settings", {
+  id: serial("id").primaryKey(),
+  guildId: text("guild_id").notNull().unique(),
+  antiLink: boolean("anti_link").default(false).notNull(),
+  antiNuke: boolean("anti_nuke").default(false).notNull(), // "Room protection"
+  antiSwear: boolean("anti_swear").default(false).notNull(),
 });
 
-export const insertUserSchema = createInsertSchema(users).pick({
-  username: true,
-  password: true,
+// Moderation logs
+export const moderationLogs = pgTable("moderation_logs", {
+  id: serial("id").primaryKey(),
+  guildId: text("guild_id").notNull(),
+  action: text("action").notNull(), // Ban, Kick, Timeout, Warn, Nick
+  targetUser: text("target_user").notNull(), // Username or ID
+  moderator: text("moderator").notNull(),
+  reason: text("reason"),
+  createdAt: timestamp("created_at").defaultNow(),
 });
 
-export type InsertUser = z.infer<typeof insertUserSchema>;
-export type User = typeof users.$inferSelect;
+// Schemas
+export const insertBotSettingsSchema = createInsertSchema(botSettings).omit({ id: true });
+export const insertModerationLogSchema = createInsertSchema(moderationLogs).omit({ id: true, createdAt: true });
+
+// Types
+export type BotSettings = typeof botSettings.$inferSelect;
+export type InsertBotSettings = z.infer<typeof insertBotSettingsSchema>;
+export type ModerationLog = typeof moderationLogs.$inferSelect;
+export type InsertModerationLog = z.infer<typeof insertModerationLogSchema>;

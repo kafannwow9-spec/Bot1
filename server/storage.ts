@@ -1,38 +1,67 @@
-import { type User, type InsertUser } from "@shared/schema";
-import { randomUUID } from "crypto";
-
-// modify the interface with any CRUD methods
-// you might need
+import { db } from "./db";
+import {
+  botSettings,
+  moderationLogs,
+  type BotSettings,
+  type InsertBotSettings,
+  type InsertModerationLog,
+  type ModerationLog,
+} from "@shared/schema";
+import { eq, desc } from "drizzle-orm";
 
 export interface IStorage {
-  getUser(id: string): Promise<User | undefined>;
-  getUserByUsername(username: string): Promise<User | undefined>;
-  createUser(user: InsertUser): Promise<User>;
+  // Settings
+  getBotSettings(guildId: string): Promise<BotSettings | undefined>;
+  updateBotSettings(guildId: string, settings: Partial<InsertBotSettings>): Promise<BotSettings>;
+  createBotSettings(settings: InsertBotSettings): Promise<BotSettings>;
+
+  // Logs
+  getModerationLogs(guildId: string): Promise<ModerationLog[]>;
+  createModerationLog(log: InsertModerationLog): Promise<ModerationLog>;
 }
 
-export class MemStorage implements IStorage {
-  private users: Map<string, User>;
-
-  constructor() {
-    this.users = new Map();
+export class DatabaseStorage implements IStorage {
+  async getBotSettings(guildId: string): Promise<BotSettings | undefined> {
+    const [settings] = await db
+      .select()
+      .from(botSettings)
+      .where(eq(botSettings.guildId, guildId));
+    return settings;
   }
 
-  async getUser(id: string): Promise<User | undefined> {
-    return this.users.get(id);
+  async updateBotSettings(
+    guildId: string,
+    settings: Partial<InsertBotSettings>,
+  ): Promise<BotSettings> {
+    const existing = await this.getBotSettings(guildId);
+    if (!existing) {
+      return this.createBotSettings({ ...settings, guildId } as InsertBotSettings);
+    }
+    const [updated] = await db
+      .update(botSettings)
+      .set(settings)
+      .where(eq(botSettings.guildId, guildId))
+      .returning();
+    return updated;
   }
 
-  async getUserByUsername(username: string): Promise<User | undefined> {
-    return Array.from(this.users.values()).find(
-      (user) => user.username === username,
-    );
+  async createBotSettings(settings: InsertBotSettings): Promise<BotSettings> {
+    const [created] = await db.insert(botSettings).values(settings).returning();
+    return created;
   }
 
-  async createUser(insertUser: InsertUser): Promise<User> {
-    const id = randomUUID();
-    const user: User = { ...insertUser, id };
-    this.users.set(id, user);
-    return user;
+  async getModerationLogs(guildId: string): Promise<ModerationLog[]> {
+    return await db
+      .select()
+      .from(moderationLogs)
+      .where(eq(moderationLogs.guildId, guildId))
+      .orderBy(desc(moderationLogs.createdAt));
+  }
+
+  async createModerationLog(log: InsertModerationLog): Promise<ModerationLog> {
+    const [created] = await db.insert(moderationLogs).values(log).returning();
+    return created;
   }
 }
 
-export const storage = new MemStorage();
+export const storage = new DatabaseStorage();
